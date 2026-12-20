@@ -1,0 +1,575 @@
+// ─────────────────────────────────────────────────────────────
+// The Melt Society — MySQL schema (Prisma 7)
+// Conventions:
+//   * money is stored as INT paise (₹1 = 100 paise) — never floats
+//   * snake_case table/column names via @@map / @map
+//   * no card data is ever stored; payments keep provider references only
+//   * passwords and tokens are stored only as hashes
+// ─────────────────────────────────────────────────────────────
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ── Enums ────────────────────────────────────────────────────
+
+enum AdminRole {
+  OWNER // everything, incl. admin users, founder private details, settings
+  MANAGER // products, orders, pre-orders, analytics, content
+  STAFF // view & update orders / pre-orders
+}
+
+enum ProductStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum OrderStatus {
+  PENDING
+  CONFIRMED
+  PREPARING
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  AUTHORIZED
+  PAID
+  FAILED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  RAZORPAY
+  COD
+  MANUAL
+}
+
+enum PreorderStatus {
+  REGISTERED
+  CONTACTED
+  CONVERTED
+  CANCELLED
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum ContactType {
+  GENERAL
+  SUPPORT
+  BUSINESS
+}
+
+enum ContactStatus {
+  NEW
+  IN_PROGRESS
+  RESOLVED
+  SPAM
+}
+
+enum EventType {
+  PAGE_VIEW
+  PRODUCT_VIEW
+  ADD_TO_CART
+  CHECKOUT_START
+  ORDER_COMPLETE
+  PREORDER
+}
+
+enum DeviceType {
+  MOBILE
+  TABLET
+  DESKTOP
+  OTHER
+}
+
+// ── Customers ────────────────────────────────────────────────
+
+/// Customers (guest checkout creates a record keyed on email).
+model User {
+  id               Int       @id @default(autoincrement())
+  email            String    @unique @db.VarChar(191)
+  name             String    @db.VarChar(120)
+  phone            String?   @db.VarChar(20)
+  marketingConsent Boolean   @default(false) @map("marketing_consent")
+  consentAt        DateTime? @map("consent_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  orders    Order[]
+  preorders Preorder[]
+  reviews   CustomerReview[]
+
+  @@map("users")
+}
+
+// ── Admin & security ─────────────────────────────────────────
+
+model AdminUser {
+  id                  Int       @id @default(autoincrement())
+  email               String    @unique @db.VarChar(191)
+  name                String    @db.VarChar(120)
+  passwordHash        String    @map("password_hash") @db.VarChar(255)
+  role                AdminRole @default(STAFF)
+  isActive            Boolean   @default(true) @map("is_active")
+  failedLoginAttempts Int       @default(0) @map("failed_login_attempts")
+  lockedUntil         DateTime? @map("locked_until")
+  lastLoginAt         DateTime? @map("last_login_at")
+  passwordChangedAt   DateTime  @default(now()) @map("password_changed_at")
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  sessions  AdminSession[]
+  auditLogs AuditLog[]
+
+  @@map("admin_users")
+}
+
+/// Server-side admin sessions. Only a SHA-256/HMAC hash of the cookie token is stored.
+model AdminSession {
+  id          Int      @id @default(autoincrement())
+  tokenHash   String   @unique @map("token_hash") @db.Char(64)
+  adminUserId Int      @map("admin_user_id")
+  userAgent   String?  @map("user_agent") @db.VarChar(255)
+  ipHash      String?  @map("ip_hash") @db.Char(64)
+  createdAt   DateTime @default(now()) @map("created_at")
+  lastSeenAt  DateTime @default(now()) @map("last_seen_at")
+  expiresAt   DateTime @map("expires_at")
+
+  adminUser AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([adminUserId])
+  @@index([expiresAt])
+  @@map("admin_sessions")
+}
+
+model AuditLog {
+  id          Int      @id @default(autoincrement())
+  adminUserId Int?     @map("admin_user_id")
+  action      String   @db.VarChar(64)
+  entityType  String   @map("entity_type") @db.VarChar(64)
+  entityId    String?  @map("entity_id") @db.VarChar(64)
+  details     Json?
+  ipHash      String?  @map("ip_hash") @db.Char(64)
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  adminUser AdminUser? @relation(fields: [adminUserId], references: [id], onDelete: SetNull)
+
+  @@index([adminUserId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+/// Persistent fixed-window rate-limit buckets (works across multiple app instances).
+model RateLimit {
+  key       String   @id @db.VarChar(191)
+  count     Int      @default(0)
+  resetAt   DateTime @map("reset_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@index([resetAt])
+  @@map("rate_limits")
+}
+
+// ── Catalogue ────────────────────────────────────────────────
+
+model ProductCategory {
+  id          Int      @id @default(autoincrement())
+  slug        String   @unique @db.VarChar(80)
+  name        String   @db.VarChar(120)
+  tagline     String?  @db.VarChar(255)
+  description String?  @db.Text
+  artVariant  String   @default("bomb") @map("art_variant") @db.VarChar(32)
+  sortOrder   Int      @default(0) @map("sort_order")
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  products Product[]
+
+  @@map("product_categories")
+}
+
+model Product {
+  id                  Int           @id @default(autoincrement())
+  slug                String        @unique @db.VarChar(120)
+  name                String        @db.VarChar(160)
+  categoryId          Int           @map("category_id")
+  shortDescription    String        @map("short_description") @db.VarChar(280)
+  description         String        @db.Text
+  /// Base price in paise. NULL = price not announced yet (not purchasable).
+  pricePaise          Int?          @map("price_paise")
+  allergenInfo        String?       @map("allergen_info") @db.Text
+  servingInstructions String?       @map("serving_instructions") @db.Text
+  preparationSteps    String?       @map("preparation_steps") @db.Text
+  netWeight           String?       @map("net_weight") @db.VarChar(40)
+  shelfLife           String?       @map("shelf_life") @db.VarChar(80)
+  status              ProductStatus @default(DRAFT)
+  isFeatured          Boolean       @default(false) @map("is_featured")
+  /// Seed/demo record — must be reviewed before launch.
+  isDemo              Boolean       @default(false) @map("is_demo")
+  artVariant          String        @default("bomb") @map("art_variant") @db.VarChar(32)
+  accentColor         String        @default("#75432E") @map("accent_color") @db.VarChar(9)
+  sortOrder           Int           @default(0) @map("sort_order")
+  createdAt           DateTime      @default(now()) @map("created_at")
+  updatedAt           DateTime      @updatedAt @map("updated_at")
+
+  category      ProductCategory     @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  images        ProductImage[]
+  variants      ProductVariant[]
+  ingredients   ProductIngredient[]
+  reviews       CustomerReview[]
+  orderItems    OrderItem[]
+  preorderItems PreorderItem[]
+  events        WebsiteEvent[]
+
+  @@index([categoryId])
+  @@index([status, sortOrder])
+  @@map("products")
+}
+
+model ProductImage {
+  id        Int      @id @default(autoincrement())
+  productId Int      @map("product_id")
+  /// Path served by /media/... (uploads) or /images/... (static)
+  url       String   @db.VarChar(255)
+  altText   String   @map("alt_text") @db.VarChar(200)
+  width     Int?
+  height    Int?
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId, sortOrder])
+  @@map("product_images")
+}
+
+/// Flavours / pack sizes. Every product has at least one variant; cart & orders reference variants.
+model ProductVariant {
+  id                 Int      @id @default(autoincrement())
+  productId          Int      @map("product_id")
+  name               String   @db.VarChar(120)
+  sku                String   @unique @db.VarChar(64)
+  /// Overrides product price when set (paise)
+  priceOverridePaise Int?     @map("price_override_paise")
+  swatchColor        String   @default("#75432E") @map("swatch_color") @db.VarChar(9)
+  isActive           Boolean  @default(true) @map("is_active")
+  sortOrder          Int      @default(0) @map("sort_order")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  product    Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  inventory  Inventory?
+  cartItems  CartItem[]
+  orderItems OrderItem[]
+
+  @@index([productId, sortOrder])
+  @@map("product_variants")
+}
+
+model Ingredient {
+  id         Int      @id @default(autoincrement())
+  name       String   @unique @db.VarChar(120)
+  isAllergen Boolean  @default(false) @map("is_allergen")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  products ProductIngredient[]
+
+  @@map("ingredients")
+}
+
+model ProductIngredient {
+  productId    Int @map("product_id")
+  ingredientId Int @map("ingredient_id")
+  sortOrder    Int @default(0) @map("sort_order")
+
+  product    Product    @relation(fields: [productId], references: [id], onDelete: Cascade)
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Restrict)
+
+  @@id([productId, ingredientId])
+  @@index([ingredientId])
+  @@map("product_ingredients")
+}
+
+model Inventory {
+  id                Int      @id @default(autoincrement())
+  variantId         Int      @unique @map("variant_id")
+  quantity          Int      @default(0)
+  lowStockThreshold Int      @default(5) @map("low_stock_threshold")
+  updatedAt         DateTime @updatedAt @map("updated_at")
+
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@map("inventory")
+}
+
+// ── Cart & orders ────────────────────────────────────────────
+
+/// Anonymous server-side cart, identified by a random httpOnly cookie (only its hash is stored).
+model Cart {
+  id        Int      @id @default(autoincrement())
+  tokenHash String   @unique @map("token_hash") @db.Char(64)
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  expiresAt DateTime @map("expires_at")
+
+  items CartItem[]
+
+  @@index([expiresAt])
+  @@map("carts")
+}
+
+model CartItem {
+  id        Int      @id @default(autoincrement())
+  cartId    Int      @map("cart_id")
+  variantId Int      @map("variant_id")
+  quantity  Int
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  cart    Cart           @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  variant ProductVariant @relation(fields: [variantId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, variantId])
+  @@index([variantId])
+  @@map("cart_items")
+}
+
+model Order {
+  id              Int           @id @default(autoincrement())
+  /// Public reference, e.g. MS-7K3P9Q
+  orderNumber     String        @unique @map("order_number") @db.VarChar(20)
+  /// HMAC of the secret token in the customer's confirmation link
+  accessTokenHash String        @map("access_token_hash") @db.Char(64)
+  userId          Int?          @map("user_id")
+  customerName    String        @map("customer_name") @db.VarChar(120)
+  customerEmail   String        @map("customer_email") @db.VarChar(191)
+  customerPhone   String        @map("customer_phone") @db.VarChar(20)
+  addressLine1    String        @map("address_line1") @db.VarChar(200)
+  addressLine2    String?       @map("address_line2") @db.VarChar(200)
+  city            String        @db.VarChar(100)
+  state           String        @db.VarChar(100)
+  pincode         String        @db.VarChar(6)
+  notes           String?       @db.VarChar(500)
+  subtotalPaise   Int           @map("subtotal_paise")
+  shippingPaise   Int           @map("shipping_paise")
+  totalPaise      Int           @map("total_paise")
+  status          OrderStatus   @default(PENDING)
+  paymentStatus   PaymentStatus @default(PENDING) @map("payment_status")
+  paymentMethod   PaymentMethod @map("payment_method")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  user     User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+  items    OrderItem[]
+  payments Payment[]
+
+  @@index([userId])
+  @@index([status, createdAt])
+  @@index([createdAt])
+  @@index([customerEmail])
+  @@map("orders")
+}
+
+/// Line items snapshot product name/variant/price at time of purchase.
+model OrderItem {
+  id             Int    @id @default(autoincrement())
+  orderId        Int    @map("order_id")
+  productId      Int?   @map("product_id")
+  variantId      Int?   @map("variant_id")
+  productName    String @map("product_name") @db.VarChar(160)
+  variantName    String @map("variant_name") @db.VarChar(120)
+  unitPricePaise Int    @map("unit_price_paise")
+  quantity       Int
+  lineTotalPaise Int    @map("line_total_paise")
+
+  order   Order           @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@index([orderId])
+  @@index([productId])
+  @@index([variantId])
+  @@map("order_items")
+}
+
+/// Payment attempts. NO card data — only gateway references.
+model Payment {
+  id                Int           @id @default(autoincrement())
+  orderId           Int           @map("order_id")
+  method            PaymentMethod
+  status            PaymentStatus @default(PENDING)
+  amountPaise       Int           @map("amount_paise")
+  currency          String        @default("INR") @db.Char(3)
+  providerOrderId   String?       @unique @map("provider_order_id") @db.VarChar(64)
+  providerPaymentId String?       @unique @map("provider_payment_id") @db.VarChar(64)
+  failureReason     String?       @map("failure_reason") @db.VarChar(255)
+  createdAt         DateTime      @default(now()) @map("created_at")
+  updatedAt         DateTime      @updatedAt @map("updated_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@index([status])
+  @@map("payments")
+}
+
+// ── Pre-launch ───────────────────────────────────────────────
+
+model Preorder {
+  id               Int            @id @default(autoincrement())
+  reference        String         @unique @db.VarChar(20)
+  userId           Int?           @map("user_id")
+  name             String         @db.VarChar(120)
+  email            String         @db.VarChar(191)
+  phone            String         @db.VarChar(20)
+  city             String?        @db.VarChar(100)
+  message          String?        @db.VarChar(500)
+  marketingConsent Boolean        @default(false) @map("marketing_consent")
+  status           PreorderStatus @default(REGISTERED)
+  createdAt        DateTime       @default(now()) @map("created_at")
+  updatedAt        DateTime       @updatedAt @map("updated_at")
+
+  user  User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  items PreorderItem[]
+
+  @@index([email])
+  @@index([status, createdAt])
+  @@index([createdAt])
+  @@map("preorders")
+}
+
+model PreorderItem {
+  preorderId Int @map("preorder_id")
+  productId  Int @map("product_id")
+  quantity   Int @default(1)
+
+  preorder Preorder @relation(fields: [preorderId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([preorderId, productId])
+  @@index([productId])
+  @@map("preorder_items")
+}
+
+// ── Content ──────────────────────────────────────────────────
+
+model CustomerReview {
+  id         Int          @id @default(autoincrement())
+  productId  Int          @map("product_id")
+  userId     Int?         @map("user_id")
+  authorName String       @map("author_name") @db.VarChar(80)
+  rating     Int          @db.TinyInt
+  title      String?      @db.VarChar(120)
+  body       String       @db.VarChar(1000)
+  status     ReviewStatus @default(PENDING)
+  createdAt  DateTime     @default(now()) @map("created_at")
+  updatedAt  DateTime     @updatedAt @map("updated_at")
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([productId, status])
+  @@index([status, createdAt])
+  @@map("customer_reviews")
+}
+
+/// Founder cards. phone/privateEmail are PRIVATE — never selected by public queries.
+model FounderProfile {
+  id           Int      @id @default(autoincrement())
+  slug         String   @unique @db.VarChar(60)
+  name         String   @db.VarChar(80)
+  roleTitle    String   @map("role_title") @db.VarChar(120)
+  bio          String   @db.Text
+  funFact      String?  @map("fun_fact") @db.VarChar(255)
+  favourite    String?  @db.VarChar(120)
+  photoUrl     String?  @map("photo_url") @db.VarChar(255)
+  /// PRIVATE — admin (OWNER) only
+  phone        String?  @db.VarChar(20)
+  /// PRIVATE — admin (OWNER) only
+  privateEmail String?  @map("private_email") @db.VarChar(191)
+  sortOrder    Int      @default(0) @map("sort_order")
+  isVisible    Boolean  @default(true) @map("is_visible")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  @@map("founder_profiles")
+}
+
+model ContactMessage {
+  id        Int           @id @default(autoincrement())
+  type      ContactType   @default(GENERAL)
+  name      String        @db.VarChar(120)
+  email     String        @db.VarChar(191)
+  phone     String?       @db.VarChar(20)
+  company   String?       @db.VarChar(160)
+  subject   String        @db.VarChar(160)
+  message   String        @db.Text
+  status    ContactStatus @default(NEW)
+  createdAt DateTime      @default(now()) @map("created_at")
+  updatedAt DateTime      @updatedAt @map("updated_at")
+
+  @@index([status, createdAt])
+  @@map("contact_messages")
+}
+
+model SiteSetting {
+  key       String   @id @db.VarChar(64)
+  value     Json
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("site_settings")
+}
+
+// ── Privacy-conscious first-party analytics ─────────────────
+// No IP addresses, names or emails. Visitor IDs are random UUIDs created
+// in the browser only after the visitor allows analytics cookies.
+
+model VisitorSession {
+  id          String     @id @db.Char(36)
+  visitorId   String     @map("visitor_id") @db.Char(36)
+  deviceType  DeviceType @map("device_type")
+  source      String     @db.VarChar(40)
+  landingPath String     @map("landing_path") @db.VarChar(255)
+  startedAt   DateTime   @default(now()) @map("started_at")
+  lastSeenAt  DateTime   @default(now()) @map("last_seen_at")
+
+  events WebsiteEvent[]
+
+  @@index([visitorId])
+  @@index([startedAt])
+  @@index([lastSeenAt])
+  @@map("visitor_sessions")
+}
+
+model WebsiteEvent {
+  id        BigInt    @id @default(autoincrement())
+  sessionId String    @map("session_id") @db.Char(36)
+  type      EventType
+  path      String    @db.VarChar(255)
+  productId Int?      @map("product_id")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  session VisitorSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  product Product?       @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@index([type, createdAt])
+  @@index([sessionId])
+  @@index([productId, type])
+  @@index([createdAt])
+  @@map("website_events")
+}

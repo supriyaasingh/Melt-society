@@ -1,0 +1,31 @@
+import "server-only";
+import { PrismaMariaDb } from "@prisma/adapter-mariadb";
+import { PrismaClient } from "@/generated/prisma/client";
+
+/**
+ * Single Prisma client per server process. Uses the low-privilege runtime
+ * account in DATABASE_URL (SELECT/INSERT/UPDATE/DELETE only).
+ * All queries are parameterised by Prisma — never build SQL from strings.
+ */
+function createClient() {
+  const url = process.env.DATABASE_URL;
+  if (!url) throw new Error("DATABASE_URL is not configured");
+  const u = new URL(url);
+  const adapter = new PrismaMariaDb({
+    host: u.hostname,
+    port: Number(u.port || 3306),
+    user: decodeURIComponent(u.username),
+    password: decodeURIComponent(u.password),
+    database: u.pathname.replace(/^\//, ""),
+    connectionLimit: Number(process.env.DB_POOL_SIZE || 10),
+    // MySQL 8 caching_sha2_password over non-TLS local connections.
+    // In production prefer TLS: set DB_SSL=true.
+    allowPublicKeyRetrieval: process.env.DB_SSL !== "true",
+    ssl: process.env.DB_SSL === "true" ? { rejectUnauthorized: true } : undefined,
+  });
+  return new PrismaClient({ adapter });
+}
+
+const g = globalThis as unknown as { __prisma?: PrismaClient };
+export const prisma = g.__prisma ?? createClient();
+if (process.env.NODE_ENV !== "production") g.__prisma = prisma;
