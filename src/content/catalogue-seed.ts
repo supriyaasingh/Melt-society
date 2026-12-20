@@ -164,14 +164,14 @@ export const founders = [
     slug: "preeti",
     name: "Preeti",
     bio: "One of the four friends who decided that loving chocolate this much should be a full-time thing. Preeti brings the energy, the ideas and plenty of taste-testing enthusiasm.",
-    photoUrl: "/images/founders/preeti.jpg",
+    photoUrl: "/images/founders/preeti-portrait.jpg",
     sortOrder: 2,
   },
   {
     slug: "anushree",
     name: "Anushree",
     bio: "Co-founder, co-dreamer and official member of the 'just one more piece' club. Anushree is all about making every Melt Society moment feel special.",
-    photoUrl: "/images/founders/anushree.jpg",
+    photoUrl: "/images/founders/anushree-portrait.jpg",
     sortOrder: 3,
   },
   {
