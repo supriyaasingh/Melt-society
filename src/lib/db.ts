@@ -21,7 +21,7 @@ function createClient() {
     // MySQL 8 caching_sha2_password over non-TLS local connections.
     // In production prefer TLS: set DB_SSL=true.
     allowPublicKeyRetrieval: process.env.DB_SSL !== "true",
-    ssl: process.env.DB_SSL === "true" ? { rejectUnauthorized: true } : undefined,
+    ssl: process.env.DB_SSL === "true" ? { rejectUnauthorized: true, ca: process.env.DB_SSL_CA?.replace(/\\n/g, "\n") || undefined } : undefined,
   });
   return new PrismaClient({ adapter });
 }

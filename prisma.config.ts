@@ -12,7 +12,7 @@ export default defineConfig({
   datasource: {
     // Optional at build time: `prisma generate` (run by `npm run build`, e.g. on Vercel)
     // needs no database. `prisma migrate` fails clearly if it is missing.
-    url: process.env.MIGRATION_DATABASE_URL ?? "",
+    url: process.env.MIGRATION_DATABASE_URL || process.env.DATABASE_URL || "",
     shadowDatabaseUrl: process.env.SHADOW_DATABASE_URL,
   },
 });

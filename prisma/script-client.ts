@@ -15,7 +15,7 @@ export function scriptClient(urlEnv = "DATABASE_URL") {
       password: decodeURIComponent(u.password),
       database: u.pathname.slice(1),
       allowPublicKeyRetrieval: process.env.DB_SSL !== "true",
-      ssl: process.env.DB_SSL === "true" ? { rejectUnauthorized: true } : undefined,
+      ssl: process.env.DB_SSL === "true" ? { rejectUnauthorized: true, ca: process.env.DB_SSL_CA?.replace(/\\n/g, "\n") || undefined } : undefined,
     }),
   });
 }

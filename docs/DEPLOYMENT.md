@@ -64,21 +64,34 @@ If you use a managed database's automated backups, keep them on as well.
 
 ## Deploying on Vercel
 
-Vercel can host this app. Keep these points in mind:
+`vercel.json` tells Vercel this is a Next.js app and makes it build with `npm run vercel-build` (`scripts/vercel-build.mjs`).
+When a database is configured, every deploy:
+1. applies migrations;
+2. runs the base seed (idempotent: your edits are never overwritten);
+3. creates the first OWNER admin from `ADMIN_BOOTSTRAP_EMAIL` + `ADMIN_PASSWORD`, but only if no admin exists yet. It never changes an existing account.
 
-1. **Branch.** Vercel deploys the repository's **production branch** (normally `main`). Make sure the code is on that branch, or change it in Vercel → Project → Settings → Git → Production Branch.
-2. **Database.** Vercel doesn't host MySQL. Create a hosted MySQL 8 database (e.g. Aiven, Railway, TiDB Cloud, DigitalOcean or AWS RDS) that accepts TLS connections from the internet.
-   - Run `scripts/db-users.sql` on it, using `'%'` instead of `'localhost'` for the host and adding `REQUIRE SSL`.
-   - From your own computer, with `MIGRATION_DATABASE_URL` pointing at it, run `npm run db:migrate`, `npm run db:seed` and `npm run admin:create -- …` once.
-3. **Environment variables.** Set these in Vercel → Project → Settings → Environment Variables, for Production:
-   - `DATABASE_URL` (the `melt_app` account);
-   - `DB_SSL=true`;
-   - `APP_SECRET`;
-   - `SITE_URL` and `NEXT_PUBLIC_SITE_URL` = `https://<your-project>.vercel.app`, or your domain;
-   - `TRUST_PROXY=true`;
-   - the Razorpay keys, once you have them.
+If any database step fails, the build fails and the previous deploy stays live.
 
-   Redeploy after changing them. The build itself needs no variables.
-4. **Image uploads.** Vercel's filesystem is temporary, so images uploaded in the admin will **not** persist there.
-   - Until object storage (Vercel Blob / S3 / Cloudflare R2) is added, keep using the bundled art and the founder photos in `public/`.
-   - Adding it needs a storage account and its credentials from you.
+**Setup from a phone or browser:**
+1. Create a free MySQL database, for example Aiven (console.aiven.io → Create service → MySQL → Free plan). From its Overview page, copy the **Service URI** and download the **CA certificate**.
+2. In Vercel → Project → Settings → Environment Variables, add:
+
+   | Name | Value |
+   |---|---|
+   | `DATABASE_URL` | the Service URI, starting with `mysql://`. **Remove** the `?ssl-mode=REQUIRED` part at the end |
+   | `DB_SSL` | `true` |
+   | `DB_SSL_CA` | the whole text of the CA certificate file, from `-----BEGIN CERTIFICATE-----` to `-----END CERTIFICATE-----` |
+   | `APP_SECRET` | at least 64 random letters and numbers (a password manager's generator works) |
+   | `SITE_URL`, `NEXT_PUBLIC_SITE_URL` | `https://melt-society.vercel.app` (or your domain later) |
+   | `TRUST_PROXY` | `true` |
+   | `ADMIN_BOOTSTRAP_EMAIL`, `ADMIN_BOOTSTRAP_NAME`, `ADMIN_PASSWORD` | your admin login. The password must be at least 12 characters |
+
+3. Go to Deployments → ⋯ → **Redeploy**.
+4. Check `https://melt-society.vercel.app/api/health`. It should say `"database":"ok"`.
+5. Log in at `/admin`, change your password, then delete `ADMIN_PASSWORD` in Vercel.
+
+**Notes:**
+- With one database account, the app also uses it for migrations. For least privilege later, create `melt_app` and `melt_migrate` with `scripts/db-users.sql` (using `'%'` as host). Then set `DATABASE_URL` to `melt_app` and `MIGRATION_DATABASE_URL` to `melt_migrate`.
+- **Image uploads:** Vercel's filesystem is temporary, so images uploaded in the admin will **not** persist there.
+  - Until object storage (Vercel Blob / S3 / Cloudflare R2) is added, the bundled art and the founder photos in `public/` are used.
+  - Adding it needs a storage account and its credentials from you.
