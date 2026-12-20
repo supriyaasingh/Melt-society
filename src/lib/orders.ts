@@ -1,5 +1,5 @@
 import "server-only";
-import { prisma } from "./db";
+import { prisma, isDatabaseConfigured } from "./db";
 import { keyedHash, randomReference, randomToken, safeEqual } from "./crypto";
 import { HttpError } from "./request";
 import { getSettings } from "./settings";
@@ -9,6 +9,7 @@ import type { CheckoutInput } from "./validation";
 import type { PaymentMethod } from "@/generated/prisma/client";
 
 export async function availablePaymentMethods(): Promise<PaymentMethod[]> {
+  if (!isDatabaseConfigured()) return []; // never offer payment without somewhere to record the order
   const s = await getSettings();
   const m: PaymentMethod[] = [];
   if (razorpayConfigured()) m.push("RAZORPAY");
@@ -137,6 +138,7 @@ export async function restockOrder(orderId: number) {
 
 export async function findOrderForCustomer(orderNumber: string, token: string) {
   if (!/^MS-[A-Z2-9]{7}$/.test(orderNumber) || !token || token.length > 100) return null;
+  if (!isDatabaseConfigured()) return null;
   const order = await prisma.order.findUnique({
     where: { orderNumber },
     include: { items: true },

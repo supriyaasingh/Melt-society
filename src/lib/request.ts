@@ -1,4 +1,5 @@
 import "server-only";
+import { isDatabaseConfigured } from "./db";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { keyedHash } from "./crypto";
@@ -111,6 +112,7 @@ export function route<C = unknown>(fn: Handler<C>): Handler<C> {
         return jsonError(err.status, err.message, err.extra, headers);
       }
       if (err instanceof z.ZodError) return jsonError(400, "Invalid request");
+      if (!isDatabaseConfigured()) return jsonError(503, "We're not open for this just yet. Please check back soon!");
       console.error("[api] unhandled error", req.method, req.nextUrl.pathname, err);
       return jsonError(500, "Something went wrong on our side. Please try again.");
     }

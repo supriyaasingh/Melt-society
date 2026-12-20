@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
-import { prisma } from "./db";
+import { prisma, isDatabaseConfigured } from "./db";
+import { fallbackCategories, fallbackProducts, fallbackProductDetail, fallbackFounders, fallbackPreorderable } from "./fallback";
 import type { Prisma } from "@/generated/prisma/client";
 
 export type Availability = "in_stock" | "low_stock" | "out_of_stock" | "coming_soon";
@@ -67,14 +68,14 @@ function toPublic(p: RawProduct) {
     artVariant: p.artVariant,
     accentColor: p.accentColor,
     isFeatured: p.isFeatured,
-    image: p.images[0] ?? null,
+    image: (p.images[0] ?? null) as RawProduct["images"][number] | null,
     images: p.images,
     variants,
   };
 }
 
-export const getCategories = cache(() =>
-  prisma.productCategory.findMany({
+export const getCategories = cache(async () =>
+  !isDatabaseConfigured() ? fallbackCategories : prisma.productCategory.findMany({
     where: { isActive: true },
     orderBy: { sortOrder: "asc" },
     select: { id: true, slug: true, name: true, tagline: true, description: true, artVariant: true },
@@ -94,13 +95,22 @@ export async function getProducts(query: ProductQuery = {}) {
       { variants: { some: { name: { contains: q }, isActive: true } } },
     ];
   }
-  const rows = await prisma.product.findMany({
-    where,
-    include: productInclude,
-    orderBy: [{ isFeatured: "desc" }, { sortOrder: "asc" }, { id: "asc" }],
-    take: 100,
-  });
-  let list = rows.map(toPublic);
+  let list: PublicProduct[];
+  if (!isDatabaseConfigured()) {
+    const needle = q?.toLowerCase();
+    list = [...fallbackProducts]
+      .sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured))
+      .filter((p) => !query.category || p.category.slug === query.category)
+      .filter((p) => !needle || p.name.toLowerCase().includes(needle) || (p.shortDescription ?? "").toLowerCase().includes(needle) || p.variants.some((v) => v.name.toLowerCase().includes(needle)));
+  } else {
+    const rows = await prisma.product.findMany({
+      where,
+      include: productInclude,
+      orderBy: [{ isFeatured: "desc" }, { sortOrder: "asc" }, { id: "asc" }],
+      take: 100,
+    });
+    list = rows.map(toPublic);
+  }
   if (query.available) list = list.filter((p) => p.availability === "in_stock" || p.availability === "low_stock");
   if (query.sort === "price-asc" || query.sort === "price-desc") {
     const dir = query.sort === "price-asc" ? 1 : -1;
@@ -119,6 +129,7 @@ export const getFeaturedProducts = cache(async () => (await getProducts()).slice
 
 export const getProductBySlug = cache(async (slug: string) => {
   if (!/^[a-z0-9-]{1,120}$/.test(slug)) return null;
+  if (!isDatabaseConfigured()) return fallbackProductDetail(slug);
   const p = await prisma.product.findFirst({
     where: { slug, status: "ACTIVE" },
     include: {
@@ -146,16 +157,16 @@ export const getProductBySlug = cache(async (slug: string) => {
 });
 
 /** Public founder fields only — phone/privateEmail are never selected here. */
-export const getPublicFounders = cache(() =>
-  prisma.founderProfile.findMany({
+export const getPublicFounders = cache(async () =>
+  !isDatabaseConfigured() ? fallbackFounders : prisma.founderProfile.findMany({
     where: { isVisible: true },
     orderBy: { sortOrder: "asc" },
     select: { slug: true, name: true, roleTitle: true, bio: true, funFact: true, favourite: true, photoUrl: true },
   }),
 );
 
-export const getPreorderableProducts = cache(() =>
-  prisma.product.findMany({
+export const getPreorderableProducts = cache(async () =>
+  !isDatabaseConfigured() ? fallbackPreorderable : prisma.product.findMany({
     where: { status: "ACTIVE" },
     orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
     select: { id: true, name: true, artVariant: true, accentColor: true, category: { select: { name: true } } },

@@ -1,7 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { Prisma } from "@/generated/prisma/client";
-import { prisma } from "./db";
+import { prisma, isDatabaseConfigured } from "./db";
 import { settingsUpdateSchema, type SettingsInput } from "./validation";
 
 export type SiteSettings = SettingsInput;
@@ -27,7 +27,17 @@ export const DEFAULT_SETTINGS: SiteSettings = {
   instagramHandle: "",
 };
 
+/** Without a database nothing can be stored, so pre-orders, ordering and payments are all closed. */
+const NO_DATABASE_SETTINGS: SiteSettings = {
+  ...DEFAULT_SETTINGS,
+  preordersOpen: false,
+  ordersEnabled: false,
+  codEnabled: false,
+  manualPaymentEnabled: false,
+};
+
 export const getSettings = cache(async (): Promise<SiteSettings> => {
+  if (!isDatabaseConfigured()) return NO_DATABASE_SETTINGS;
   const rows = await prisma.siteSetting.findMany();
   const merged: Record<string, unknown> = { ...DEFAULT_SETTINGS };
   for (const r of rows) if (r.key in DEFAULT_SETTINGS) merged[r.key] = r.value;

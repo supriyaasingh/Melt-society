@@ -7,6 +7,11 @@ import { PrismaClient } from "@/generated/prisma/client";
  * account in DATABASE_URL (SELECT/INSERT/UPDATE/DELETE only).
  * All queries are parameterised by Prisma — never build SQL from strings.
  */
+/** True once DATABASE_URL is set. Without it the public site runs in read-only fallback mode. */
+export function isDatabaseConfigured() {
+  return Boolean(process.env.DATABASE_URL);
+}
+
 function createClient() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("DATABASE_URL is not configured");
