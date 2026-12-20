@@ -15,8 +15,8 @@ export type PublicFounder = {
 
 /** Where each founder stands in the real group photo (for the name tags). */
 const TAG_POS: Record<string, { left: string; top: string; rot: number }> = {
-  anushree: { left: "28%", top: "74%", rot: -6 },
-  preeti: { left: "48%", top: "56%", rot: 4 },
+  preeti: { left: "28%", top: "74%", rot: -6 },
+  anushree: { left: "48%", top: "56%", rot: 4 },
   supriya: { left: "67%", top: "64%", rot: -3 },
   joylin: { left: "87%", top: "80%", rot: 6 },
 };
@@ -53,7 +53,7 @@ export function FoundersSection({ founders, compact = false }: { founders: Publi
               <div className="relative aspect-[4/3] overflow-hidden">
                 <Image
                   src="/images/founders/society-group.jpg"
-                  alt="The four founders of The Melt Society — Anushree, Preeti, Supriya and Joylin — smiling together outdoors"
+                  alt="The four founders of The Melt Society — Preeti, Anushree, Supriya and Joylin — smiling together outdoors"
                   fill
                   sizes="(min-width: 1024px) 640px, 100vw"
                   className="object-cover"
