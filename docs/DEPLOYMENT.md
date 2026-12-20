@@ -91,6 +91,10 @@ If any database step fails, the build fails and the previous deploy stays live.
 5. Log in at `/admin`, change your password, then delete `ADMIN_PASSWORD` in Vercel.
 
 **Notes:**
+- **Without a database, the public pages still load:**
+  - **No `DATABASE_URL` at all:** read-only mode. The pages show the starter content (no prices), pre-orders, ordering and payments are off, forms answer "not open yet", and admin login is refused.
+  - **Database set but unreachable or not migrated:** public pages load with empty product lists and safe defaults (ordering and payments off). Vercel's runtime logs show `[db] … unavailable` lines.
+  - In both cases `/api/health` reports the state.
 - With one database account, the app also uses it for migrations. For least privilege later, create `melt_app` and `melt_migrate` with `scripts/db-users.sql` (using `'%'` as host). Then set `DATABASE_URL` to `melt_app` and `MIGRATION_DATABASE_URL` to `melt_migrate`.
 - **Image uploads:** Vercel's filesystem is temporary, so images uploaded in the admin will **not** persist there.
   - Until object storage (Vercel Blob / S3 / Cloudflare R2) is added, the bundled art and the founder photos in `public/` are used.
