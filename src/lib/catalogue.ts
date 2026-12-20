@@ -1,6 +1,7 @@
 import "server-only";
 import { cache } from "react";
 import { prisma } from "./db";
+import { readOr } from "./safe-read";
 import type { Prisma } from "@/generated/prisma/client";
 
 export type Availability = "in_stock" | "low_stock" | "out_of_stock" | "coming_soon";
@@ -74,11 +75,13 @@ function toPublic(p: RawProduct) {
 }
 
 export const getCategories = cache(() =>
-  prisma.productCategory.findMany({
-    where: { isActive: true },
-    orderBy: { sortOrder: "asc" },
-    select: { id: true, slug: true, name: true, tagline: true, description: true, artVariant: true },
-  }),
+  readOr("categories", [], () =>
+    prisma.productCategory.findMany({
+      where: { isActive: true },
+      orderBy: { sortOrder: "asc" },
+      select: { id: true, slug: true, name: true, tagline: true, description: true, artVariant: true },
+    }),
+  ),
 );
 
 export type ProductQuery = { category?: string; q?: string; sort?: string; available?: boolean };
@@ -94,12 +97,14 @@ export async function getProducts(query: ProductQuery = {}) {
       { variants: { some: { name: { contains: q }, isActive: true } } },
     ];
   }
-  const rows = await prisma.product.findMany({
-    where,
-    include: productInclude,
-    orderBy: [{ isFeatured: "desc" }, { sortOrder: "asc" }, { id: "asc" }],
-    take: 100,
-  });
+  const rows = await readOr("products", [] as RawProduct[], () =>
+    prisma.product.findMany({
+      where,
+      include: productInclude,
+      orderBy: [{ isFeatured: "desc" }, { sortOrder: "asc" }, { id: "asc" }],
+      take: 100,
+    }),
+  );
   let list = rows.map(toPublic);
   if (query.available) list = list.filter((p) => p.availability === "in_stock" || p.availability === "low_stock");
   if (query.sort === "price-asc" || query.sort === "price-desc") {
@@ -147,17 +152,21 @@ export const getProductBySlug = cache(async (slug: string) => {
 
 /** Public founder fields only — phone/privateEmail are never selected here. */
 export const getPublicFounders = cache(() =>
-  prisma.founderProfile.findMany({
-    where: { isVisible: true },
-    orderBy: { sortOrder: "asc" },
-    select: { slug: true, name: true, roleTitle: true, bio: true, funFact: true, favourite: true, photoUrl: true },
-  }),
+  readOr("founders", [], () =>
+    prisma.founderProfile.findMany({
+      where: { isVisible: true },
+      orderBy: { sortOrder: "asc" },
+      select: { slug: true, name: true, roleTitle: true, bio: true, funFact: true, favourite: true, photoUrl: true },
+    }),
+  ),
 );
 
 export const getPreorderableProducts = cache(() =>
-  prisma.product.findMany({
-    where: { status: "ACTIVE" },
-    orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
-    select: { id: true, name: true, artVariant: true, accentColor: true, category: { select: { name: true } } },
-  }),
+  readOr("preorderable products", [], () =>
+    prisma.product.findMany({
+      where: { status: "ACTIVE" },
+      orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
+      select: { id: true, name: true, artVariant: true, accentColor: true, category: { select: { name: true } } },
+    }),
+  ),
 );

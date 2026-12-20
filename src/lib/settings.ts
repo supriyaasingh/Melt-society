@@ -3,6 +3,7 @@ import { cache } from "react";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "./db";
 import { settingsUpdateSchema, type SettingsInput } from "./validation";
+import { readOr } from "./safe-read";
 
 export type SiteSettings = SettingsInput;
 
@@ -28,7 +29,8 @@ export const DEFAULT_SETTINGS: SiteSettings = {
 };
 
 export const getSettings = cache(async (): Promise<SiteSettings> => {
-  const rows = await prisma.siteSetting.findMany();
+  // Defaults keep ordering & payments OFF, so a database outage can never enable checkout.
+  const rows = await readOr("settings", [] as { key: string; value: unknown }[], () => prisma.siteSetting.findMany());
   const merged: Record<string, unknown> = { ...DEFAULT_SETTINGS };
   for (const r of rows) if (r.key in DEFAULT_SETTINGS) merged[r.key] = r.value;
   const parsed = settingsUpdateSchema.safeParse(merged);
