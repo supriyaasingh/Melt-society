@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { defineConfig, env } from "prisma/config";
+import { defineConfig } from "prisma/config";
 
 // Migrations run with the privileged MIGRATION_DATABASE_URL account.
 // The running app uses DATABASE_URL (data-only privileges) — see src/lib/db.ts.
@@ -10,7 +10,9 @@ export default defineConfig({
     seed: "tsx prisma/seed.ts",
   },
   datasource: {
-    url: env("MIGRATION_DATABASE_URL"),
+    // Optional at build time: `prisma generate` (run by `npm run build`, e.g. on Vercel)
+    // needs no database. `prisma migrate` fails clearly if it is missing.
+    url: process.env.MIGRATION_DATABASE_URL ?? "",
     shadowDatabaseUrl: process.env.SHADOW_DATABASE_URL,
   },
 });

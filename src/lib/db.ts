@@ -27,5 +27,19 @@ function createClient() {
 }
 
 const g = globalThis as unknown as { __prisma?: PrismaClient };
-export const prisma = g.__prisma ?? createClient();
-if (process.env.NODE_ENV !== "production") g.__prisma = prisma;
+function getClient(): PrismaClient {
+  if (!g.__prisma) g.__prisma = createClient();
+  return g.__prisma;
+}
+
+/**
+ * Created lazily on first use, so `next build` (e.g. on Vercel) does not need
+ * database credentials. A missing DATABASE_URL still fails loudly at first query.
+ */
+export const prisma = new Proxy({} as PrismaClient, {
+  get(_t, prop) {
+    const client = getClient();
+    const value = Reflect.get(client, prop, client);
+    return typeof value === "function" ? value.bind(client) : value;
+  },
+});

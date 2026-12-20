@@ -61,3 +61,24 @@ If you use a managed database's automated backups, keep them on as well.
 - [ ] Founders: add the private phone numbers (OWNER only) and edit the bios.
 - [ ] Place a real test order with Razorpay **test** keys, check that the webhook arrives, then switch to live keys.
 - [ ] Run `npm run test:security` against a **staging** copy, not production. The suite creates test orders.
+
+## Deploying on Vercel
+
+Vercel can host this app. Keep these points in mind:
+
+1. **Branch.** Vercel deploys the repository's **production branch** (normally `main`). Make sure the code is on that branch, or change it in Vercel → Project → Settings → Git → Production Branch.
+2. **Database.** Vercel doesn't host MySQL. Create a hosted MySQL 8 database (e.g. Aiven, Railway, TiDB Cloud, DigitalOcean or AWS RDS) that accepts TLS connections from the internet.
+   - Run `scripts/db-users.sql` on it, using `'%'` instead of `'localhost'` for the host and adding `REQUIRE SSL`.
+   - From your own computer, with `MIGRATION_DATABASE_URL` pointing at it, run `npm run db:migrate`, `npm run db:seed` and `npm run admin:create -- …` once.
+3. **Environment variables.** Set these in Vercel → Project → Settings → Environment Variables, for Production:
+   - `DATABASE_URL` (the `melt_app` account);
+   - `DB_SSL=true`;
+   - `APP_SECRET`;
+   - `SITE_URL` and `NEXT_PUBLIC_SITE_URL` = `https://<your-project>.vercel.app`, or your domain;
+   - `TRUST_PROXY=true`;
+   - the Razorpay keys, once you have them.
+
+   Redeploy after changing them. The build itself needs no variables.
+4. **Image uploads.** Vercel's filesystem is temporary, so images uploaded in the admin will **not** persist there.
+   - Until object storage (Vercel Blob / S3 / Cloudflare R2) is added, keep using the bundled art and the founder photos in `public/`.
+   - Adding it needs a storage account and its credentials from you.
